@@ -1,0 +1,21 @@
+{
+    "trading": {
+        "cadence": "hourly",
+        "symbols": [
+            "SPY",
+            "QQQ",
+            "AAPL",
+            "MSFT"
+        ]
+    },
+    "risk": {
+        "max_position_pct": 0.1,
+        "max_total_exposure_pct": 0.5,
+        "max_daily_loss_pct": 0.02,
+        "max_trades_per_day": 20
+    },
+    "data": {
+        "timeframe": "1Hour",
+        "lookback_bars": 100
+    }
+}
