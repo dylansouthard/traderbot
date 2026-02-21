@@ -2,6 +2,7 @@ import json
 import os
 from datetime import datetime, timezone
 from typing import Optional, TypedDict, List, cast
+import requests
 
 from alpaca.data.enums import DataFeed
 
@@ -57,6 +58,47 @@ def _to_float(v) -> Optional[float]:
         return float(v)
     except Exception:
         return None
+
+
+def _normalize_price_points(points: list[dict]) -> list[dict]:
+    out: list[dict] = []
+    for p in points:
+        if not isinstance(p, dict):
+            continue
+        ts = str(p.get("timestamp", "")).strip()
+        price = _to_float(p.get("price"))
+        if ts and price is not None:
+            out.append({"timestamp": ts, "price": float(price)})
+    out.sort(key=lambda x: x["timestamp"])
+    return out
+
+
+def _remote_points_url(endpoint: str) -> str:
+    base = str(endpoint).strip().rstrip("/")
+    if base.endswith("/api/points"):
+        return base
+    return f"{base}/api/points"
+
+
+def _fetch_remote_symbol_points(endpoint: str, symbol: str, limit: int, timeout_seconds: int) -> tuple[list[dict], Optional[str]]:
+    url = _remote_points_url(endpoint)
+    try:
+        resp = requests.get(
+            url,
+            params={"symbols": symbol, "limit": int(limit)},
+            timeout=max(1, int(timeout_seconds))
+        )
+        resp.raise_for_status()
+        payload = resp.json()
+        points_by_symbol = payload.get("points_by_symbol", {}) if isinstance(payload, dict) else {}
+        if not isinstance(points_by_symbol, dict):
+            return [], "invalid response shape: points_by_symbol missing"
+        raw = points_by_symbol.get(symbol) or points_by_symbol.get(symbol.upper()) or []
+        if not isinstance(raw, list):
+            return [], "invalid response shape: symbol points not a list"
+        return _normalize_price_points(raw), None
+    except Exception as e:
+        return [], f"{type(e).__name__}: {e}"
 
 
 def _pct_change(points: list[dict], bars_back: int) -> Optional[float]:
@@ -252,15 +294,42 @@ def run() -> None:
     series_source = "legacy_price_series_file"
     series_path = settings.price_series_file
     series = load_series(settings.price_series_file)
+    remote_research = {
+        "configured": bool(settings.research_remote_endpoint),
+        "attempted": False,
+        "endpoint": settings.research_remote_endpoint or None,
+        "used": False,
+        "error": None,
+        "points": 0
+    }
 
     if settings.research_enabled:
-        research_series = load_symbol_points(settings.research_data_dir, settings.symbol)
+        local_research_series = load_symbol_points(settings.research_data_dir, settings.symbol)
         series_source = "research_data_dir"
         series_path = symbol_path(settings.research_data_dir, settings.symbol)
-        series = research_series
+        series = local_research_series
+
+        if settings.research_remote_endpoint:
+            remote_research["attempted"] = True
+            remote_series, remote_error = _fetch_remote_symbol_points(
+                endpoint=settings.research_remote_endpoint,
+                symbol=settings.symbol,
+                limit=settings.max_series_points,
+                timeout_seconds=settings.research_remote_timeout_seconds
+            )
+            remote_research["error"] = remote_error
+            remote_research["points"] = len(remote_series)
+            if len(remote_series) > 0:
+                series_source = "research_remote_endpoint"
+                series_path = _remote_points_url(settings.research_remote_endpoint)
+                series = remote_series
+                remote_research["used"] = True
 
     if current_point is not None:
         if series_source == "research_data_dir":
+            series = merge_points(series, [current_point], settings.max_series_points)
+        elif series_source == "research_remote_endpoint":
+            # Keep latest point in-memory for this decision cycle, without writing remote storage.
             series = merge_points(series, [current_point], settings.max_series_points)
         else:
             trade_ts = datetime.fromisoformat(str(current_point["timestamp"]).replace("Z", "+00:00"))
@@ -388,6 +457,7 @@ def run() -> None:
                     "points": len(prices),
                     "last_point_ts": series[-1]["timestamp"] if series else None
                 },
+                "remote_research": remote_research,
                 "price_context": llm_price_context
             }
             pilot_context["price_context_meta"] = context_meta
@@ -534,6 +604,7 @@ def run() -> None:
             "context_points": llm_price_context["points_included"],
             "context_meta": context_meta
         },
+        "remote_research": remote_research,
         "execution": execution
     }
 

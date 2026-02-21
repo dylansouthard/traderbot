@@ -35,6 +35,8 @@ class Settings:
     research_context_mode: str = "dynamic"
     research_context_min_points: int = 60
     research_context_max_points: int = 150
+    research_remote_endpoint: str = ""
+    research_remote_timeout_seconds: int = 5
     research_data_dir: str = "data/research"
     research_log_dir: str = "logs/research"
     research_state_file: str = "data/research/state.json"
@@ -127,6 +129,16 @@ def load_settings(config_path: str = "config.json") -> Settings:
         if str(s).strip()
     )
 
+    remote_endpoint_env = str(os.getenv("RESEARCH_REMOTE_ENDPOINT", "")).strip()
+    remote_timeout_env = str(os.getenv("RESEARCH_REMOTE_TIMEOUT_SECONDS", "")).strip()
+    if remote_timeout_env:
+        try:
+            remote_timeout_seconds = int(remote_timeout_env)
+        except Exception as e:
+            raise ValueError(f"Invalid RESEARCH_REMOTE_TIMEOUT_SECONDS: {e}")
+    else:
+        remote_timeout_seconds = int(research_cfg.get("remote_timeout_seconds", 5))
+
     return Settings(
         alpaca_key=key,
         alpaca_secret=secret,
@@ -155,6 +167,8 @@ def load_settings(config_path: str = "config.json") -> Settings:
         research_context_mode=str(research_cfg.get("context_mode", "dynamic")).strip().lower(),
         research_context_min_points=int(research_cfg.get("context_min_points", 60)),
         research_context_max_points=int(research_cfg.get("context_max_points", 150)),
+        research_remote_endpoint=remote_endpoint_env,
+        research_remote_timeout_seconds=remote_timeout_seconds,
         research_data_dir=str(research_cfg.get("data_dir", "data/research")),
         research_log_dir=str(research_cfg.get("log_dir", "logs/research")),
         research_state_file=str(research_cfg.get("state_file", "data/research/state.json")),

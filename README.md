@@ -34,6 +34,10 @@ pip install -r requirements.txt
 ```env
 ALPACA_PAPER_KEY=your_key
 ALPACA_PAPER_SECRET=your_secret
+
+# Optional: remote research API (kept out of config.json)
+RESEARCH_REMOTE_ENDPOINT=http://your-private-host:8787
+RESEARCH_REMOTE_TIMEOUT_SECONDS=5
 ```
 
 4. Configure `config.json` (symbol, risk, research universe, model settings).

@@ -38,6 +38,7 @@
         "context_points": 80,
         "context_min_points": 60,
         "context_max_points": 150,
+        "remote_timeout_seconds": 5,
         "data_dir": "data/research",
         "state_file": "data/research/state.json",
         "series_file": "research_series.json",
