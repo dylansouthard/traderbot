@@ -31,8 +31,14 @@ class Settings:
     research_enabled: bool = False
     research_symbols: tuple[str, ...] = ()
     research_lookback_bars: int = 0
-    research_series_file: str = "research_series.json"
+    research_context_points: int = 80
+    research_context_mode: str = "dynamic"
+    research_context_min_points: int = 60
+    research_context_max_points: int = 150
+    research_data_dir: str = "data/research"
     research_log_dir: str = "logs/research"
+    research_state_file: str = "data/research/state.json"
+    research_legacy_series_file: str = "research_series.json"
 
 
 def load_settings(config_path: str = "config.json") -> Settings:
@@ -145,6 +151,12 @@ def load_settings(config_path: str = "config.json") -> Settings:
         research_enabled=bool(research_cfg.get("enabled", False)),
         research_symbols=research_symbols,
         research_lookback_bars=int(research_cfg.get("lookback_bars", cfg["data"]["lookback_bars"])),
-        research_series_file=str(research_cfg.get("series_file", "research_series.json")),
-        research_log_dir=str(research_cfg.get("log_dir", "logs/research"))
+        research_context_points=int(research_cfg.get("context_points", 80)),
+        research_context_mode=str(research_cfg.get("context_mode", "dynamic")).strip().lower(),
+        research_context_min_points=int(research_cfg.get("context_min_points", 60)),
+        research_context_max_points=int(research_cfg.get("context_max_points", 150)),
+        research_data_dir=str(research_cfg.get("data_dir", "data/research")),
+        research_log_dir=str(research_cfg.get("log_dir", "logs/research")),
+        research_state_file=str(research_cfg.get("state_file", "data/research/state.json")),
+        research_legacy_series_file=str(research_cfg.get("series_file", "research_series.json"))
     )

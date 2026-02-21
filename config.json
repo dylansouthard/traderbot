@@ -34,6 +34,12 @@
             "GLD"
         ],
         "lookback_bars": 200,
+        "context_mode": "dynamic",
+        "context_points": 80,
+        "context_min_points": 60,
+        "context_max_points": 150,
+        "data_dir": "data/research",
+        "state_file": "data/research/state.json",
         "series_file": "research_series.json",
         "log_dir": "logs/research"
     },

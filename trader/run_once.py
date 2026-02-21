@@ -15,6 +15,7 @@ from trader.risk import risk_check
 from trader.state import load_state, save_state, utc_now, utc_date_str
 from trader.execution import execute_plan
 from trader.series import load_series, save_series, append_point, prices_only
+from trader.research_store import load_symbol_points, merge_points, symbol_path
 
 from trader.llm.pilot_agent import decide_pilot_plan
 from trader.policy import Policy, validate_pilot_plan
@@ -49,6 +50,85 @@ def compute_age_hours(ts) -> float:
     if ts.tzinfo is None:
         ts = ts.replace(tzinfo=timezone.utc)
     return (datetime.now(timezone.utc) - ts).total_seconds() / 3600.0
+
+
+def _to_float(v) -> Optional[float]:
+    try:
+        return float(v)
+    except Exception:
+        return None
+
+
+def _pct_change(points: list[dict], bars_back: int) -> Optional[float]:
+    if len(points) <= bars_back:
+        return None
+    latest = _to_float(points[-1].get("price"))
+    base = _to_float(points[-(bars_back + 1)].get("price"))
+    if latest is None or base is None or base == 0:
+        return None
+    return ((latest - base) / base) * 100.0
+
+
+def _build_price_context(points: list[dict], include_points: int) -> dict:
+    include_points = max(1, int(include_points))
+    tail = points[-include_points:]
+    latest_price = _to_float(tail[-1].get("price")) if tail else None
+
+    return {
+        "points_total": len(points),
+        "points_included": len(tail),
+        "latest_price": latest_price,
+        "latest_timestamp": tail[-1].get("timestamp") if tail else None,
+        "changes_pct": {
+            "bars_5": _pct_change(points, 5),
+            "bars_20": _pct_change(points, 20),
+            "bars_50": _pct_change(points, 50),
+        },
+        "recent_points": [
+            {
+                "timestamp": p.get("timestamp"),
+                "price": _to_float(p.get("price"))
+            }
+            for p in tail
+        ]
+    }
+
+
+def _clamp_int(v: int, lo: int, hi: int) -> int:
+    return max(lo, min(hi, v))
+
+
+def _determine_context_points(settings) -> tuple[int, dict]:
+    mode = str(getattr(settings, "research_context_mode", "dynamic")).strip().lower()
+    min_points = int(getattr(settings, "research_context_min_points", 60))
+    max_points = int(getattr(settings, "research_context_max_points", 150))
+    if max_points < min_points:
+        max_points = min_points
+
+    if mode == "fixed":
+        selected = _clamp_int(int(getattr(settings, "research_context_points", 80)), min_points, max_points)
+        return selected, {
+            "mode": "fixed",
+            "min_points": min_points,
+            "max_points": max_points,
+            "raw_points": int(getattr(settings, "research_context_points", 80))
+        }
+
+    base = max(int(settings.slow_ma_bars), int(settings.fast_ma_bars))
+    tf = str(getattr(settings, "timeframe", "1Hour")).strip()
+    buffer_mult = 0.8 if tf == "1Day" else 1.2
+    buffer = max(20, int(round(base * buffer_mult)))
+    raw = base + buffer
+    selected = _clamp_int(raw, min_points, max_points)
+    return selected, {
+        "mode": "dynamic",
+        "timeframe": tf,
+        "base_points": base,
+        "buffer_points": buffer,
+        "raw_points": raw,
+        "min_points": min_points,
+        "max_points": max_points
+    }
 
 
 class RequestLLMClient:
@@ -152,17 +232,45 @@ def run() -> None:
     except Exception as e:
         latest["errors"].append(f"latest_quote error: {type(e).__name__}: {e}")
 
-    series = load_series(settings.price_series_file)
-
+    current_point: Optional[dict] = None
     latest_trade = latest.get("latest_trade")
     if latest_trade is not None and latest_trade.get("price") is not None:
-        # Parse timestamp string into datetime
-        trade_ts = datetime.fromisoformat(latest_trade["timestamp"].replace("Z", "+00:00"))
-        series = append_point(series, trade_ts, float(latest_trade["price"]), settings.max_series_points)
-        save_series(settings.price_series_file, series)
+        current_point = {
+            "timestamp": str(latest_trade["timestamp"]),
+            "price": float(latest_trade["price"])
+        }
+    elif latest.get("latest_quote") is not None:
+        latest_quote = cast(LatestQuote, latest["latest_quote"])
+        bid = _to_float(latest_quote.get("bid_price"))
+        ask = _to_float(latest_quote.get("ask_price"))
+        if bid is not None and ask is not None:
+            current_point = {
+                "timestamp": str(latest_quote["timestamp"]),
+                "price": (bid + ask) / 2.0
+            }
+
+    series_source = "legacy_price_series_file"
+    series_path = settings.price_series_file
+    series = load_series(settings.price_series_file)
+
+    if settings.research_enabled:
+        research_series = load_symbol_points(settings.research_data_dir, settings.symbol)
+        series_source = "research_data_dir"
+        series_path = symbol_path(settings.research_data_dir, settings.symbol)
+        series = research_series
+
+    if current_point is not None:
+        if series_source == "research_data_dir":
+            series = merge_points(series, [current_point], settings.max_series_points)
+        else:
+            trade_ts = datetime.fromisoformat(str(current_point["timestamp"]).replace("Z", "+00:00"))
+            series = append_point(series, trade_ts, float(current_point["price"]), settings.max_series_points)
+            save_series(settings.price_series_file, series)
 
     prices = prices_only(series)
     signal_series = compute_signal_from_prices(prices, settings.fast_ma_bars, settings.slow_ma_bars)
+    context_points, context_meta = _determine_context_points(settings)
+    llm_price_context = _build_price_context(series, context_points)
 
 
     # --- If bars are stale/empty, probe SIP to see if you have access / get fresher data ---
@@ -275,10 +383,14 @@ def run() -> None:
                 "sip_probe": sip_probe,
                 "latest": latest,
                 "series": {
+                    "source": series_source,
+                    "file": series_path,
                     "points": len(prices),
                     "last_point_ts": series[-1]["timestamp"] if series else None
-                }
+                },
+                "price_context": llm_price_context
             }
+            pilot_context["price_context_meta"] = context_meta
             agent_results["pilot_context"] = pilot_context
 
             raw_plan = None
@@ -415,9 +527,12 @@ def run() -> None:
             "max_trades_per_day": settings.max_trades_per_day
         },
         "series": {
-            "file": settings.price_series_file,
+            "source": series_source,
+            "file": series_path,
             "points": len(prices),
-            "last_point_ts": series[-1]["timestamp"] if series else None
+            "last_point_ts": series[-1]["timestamp"] if series else None,
+            "context_points": llm_price_context["points_included"],
+            "context_meta": context_meta
         },
         "execution": execution
     }
