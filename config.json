@@ -1,21 +1,68 @@
 {
     "trading": {
+        "symbol": "SPY",
         "cadence": "hourly",
-        "symbols": [
-            "SPY",
-            "QQQ",
-            "AAPL",
-            "MSFT"
-        ]
+        "order_type": "market",
+        "dry_run": true
+    },
+    "strategy": {
+        "fast_ma_bars": 20,
+        "slow_ma_bars": 50
     },
     "risk": {
-        "max_position_pct": 0.1,
-        "max_total_exposure_pct": 0.5,
-        "max_daily_loss_pct": 0.02,
-        "max_trades_per_day": 20
+        "target_invested_pct": 0.95,
+        "max_trades_per_day": 5,
+        "min_minutes_between_trades": 60
     },
     "data": {
         "timeframe": "1Hour",
-        "lookback_bars": 100
+        "lookback_bars": 200,
+        "max_data_age_hours": 72,
+        "source": "local_series_from_latest_trade",
+        "max_series_points": 600
+    },
+    "research": {
+        "enabled": true,
+        "symbols": [
+            "QQQ",
+            "IWM",
+            "DIA",
+            "XLF",
+            "XLK",
+            "XLE",
+            "TLT",
+            "GLD"
+        ],
+        "lookback_bars": 200,
+        "series_file": "research_series.json",
+        "log_dir": "logs/research"
+    },
+    "logging": {
+        "log_dir": "logs",
+        "state_file": "state.json",
+        "price_series_file": "price_series.json"
+    },
+    "agents": {
+        "pipeline": [
+            "pilot"
+        ],
+        "pilot": {
+            "enabled": true,
+            "role": "pilot",
+            "provider": "ollama",
+            "model_key": "pilot",
+            "max_retries": 2,
+            "timeout_seconds": 600
+        },
+        "providers": {
+            "ollama": {
+                "base_url": "http://127.0.0.1:11434",
+                "auto_start": true,
+                "startup_timeout_seconds": 30,
+                "models": {
+                    "pilot": "qwen3:14b"
+                }
+            }
+        }
     }
 }
